@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoJSON Uploader and Exporter</title>
+    <style>
+        :root {
+            --bg-color: #1a202c;
+            --container-bg: #2d3748;
+            --text-color: #e2e8f0;
+            --heading-color: #f7fafc;
+            --border-color: #4a5568;
+            --input-bg: #4a5568;
+            --input-text: #f7fafc;
+            --button-bg: #38a169;
+            --button-hover: #2f855a;
+            --button-disabled: #4a5568;
+            --success-bg: #274b3d;
+            --success-text: #dfeae3;
+            --error-bg: #6e272b;
+            --error-text: #fbb6ce;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 2rem;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            line-height: 1.6;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: var(--container-bg);
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);
+            border: 1px solid var(--border-color);
+        }
+        h1, h2 { color: var(--heading-color); font-weight: 400; }
+        .controls-grid {
+            display: grid; grid-template-columns: 1fr; gap: 1.5rem;
+            margin-bottom: 1.5rem; border-bottom: 1px solid var(--border-color);
+            padding-bottom: 1.5rem;
+        }
+        @media (min-width:768px) {
+            .controls-grid { grid-template-columns: 1fr 1fr; }
+        }
+        .control-group { display:flex; flex-direction:column; gap:0.5rem; }
+        label { font-weight:600; color:var(--heading-color); }
+        input[type="text"], select {
+            padding:0.75rem; border-radius:8px; border:1px solid var(--border-color);
+            background-color:var(--input-bg); color:var(--input-text);
+            font-size:1rem; transition:border-color 0.2s, box-shadow 0.2s;
+        }
+        input[type="text"]:focus, select:focus {
+            outline:none; border-color:#63b3ed;
+            box-shadow:0 0 0 3px rgba(66,153,225,0.5);
+        }
+        input[type="file"] { display:none; }
+        .file-input-area { display:flex; align-items:center; gap:1rem; }
+        #file-label {
+            background:#4a5568; border:1px solid var(--border-color); color:#f7fafc;
+            padding:0.75rem 1.25rem; border-radius:8px; cursor:pointer;
+            transition:background-color 0.2s;
+        }
+        #file-label:hover { background:#667285; }
+        #file-name { color:#a0aec0; font-style:italic; }
+        button {
+            padding:0.75rem; background:var(--button-bg); color:white;
+            border:none; border-radius:8px; font-weight:bold; font-size:1rem;
+            cursor:pointer; transition:background-color 0.2s;
+        }
+        button:hover { background:var(--button-hover); }
+        button:disabled { background:var(--button-disabled); cursor:not-allowed; }
+        #message-container {
+            position:fixed; top:2rem; left:50%; transform:translateX(-50%);
+            z-index:100; opacity:0; visibility:hidden;
+            transition:opacity 0.3s, visibility 0.3s;
+        }
+        #message-container.show { opacity:1; visibility:visible; }
+        #message {
+            padding:1rem 2rem; border-radius:8px; text-align:center; font-weight:bold;
+            box-shadow:0 4px 6px rgba(0,0,0,0.2);
+        }
+        #message.success { background:var(--success-bg); color:var(--success-text); }
+        #message.error { background:var(--error-bg); color:var(--error-text); }
+        .table-wrapper {
+            max-height:400px; overflow:auto; border:1px solid var(--border-color);
+            border-radius:8px; margin-top:1rem;
+        }
+        table { width:100%; border-collapse:collapse; }
+        th, td {
+            padding:1rem; border:1px solid var(--border-color); text-align:left;
+            white-space:nowrap;
+        }
+        th {
+            background:var(--input-bg); color:var(--heading-color);
+            position:sticky; top:0; font-size:1.1rem; font-weight:700;
+        }
+        td { font-size:1rem; }
+        td[contentEditable="true"], th[contentEditable="true"] {
+            background:var(--container-bg); color:var(--text-color);
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>GeoJSON Uploader and Exporter</h1>
+
+    <div class="controls-grid">
+        <div class="control-group">
+            <label>1. Select GeoJSON File</label>
+            <div class="file-input-area">
+                <label for="geojsonFile" id="file-label">Choose File</label>
+                <span id="file-name">No file selected.</span>
+                <input type="file" id="geojsonFile" accept=".geojson,.json">
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label for="tableName">2. Set Output Details</label>
+            <input type="text" id="tableName" placeholder="Enter output file/table name (e.g., my_locations)">
+            <select id="outputType">
+                <option value="mysql">Export to MySQL Database</option>
+                <option value="csv">Export to CSV File</option>
+                <option value="postgresql_sql">Generate PostgreSQL SQL File</option>
+            </select>
+        </div>
+    </div>
+
+    <button id="exportButton" disabled>Export Data</button>
+    <div id="message-container"><div id="message"></div></div>
+
+    <div id="previewContainer" style="display:none;">
+        <h2>3. Preview & Edit Data</h2>
+        <div class="table-wrapper" id="previewTableWrapper">
+            <table id="previewTable"></table>
+        </div>
+    </div>
+</div>
+
+<script>
+    const BACKEND_BASE = 'http://127.0.0.1:5000';
+
+    let geoJsonData = null;
+    let originalHeaders = [];
+
+    const fileInput = document.getElementById('geojsonFile');
+    const fileLabel = document.getElementById('file-label');
+    const fileNameDisplay = document.getElementById('file-name');
+    const previewTable = document.getElementById('previewTable');
+    const previewContainer = document.getElementById('previewContainer');
+    const tableNameInput = document.getElementById('tableName');
+    const outputTypeSelect = document.getElementById('outputType');
+    const exportButton = document.getElementById('exportButton');
+    const messageContainer = document.getElementById('message-container');
+    const messageDiv = document.getElementById('message');
+
+    fileInput.addEventListener('change', handleFileSelect);
+    exportButton.addEventListener('click', handleExport);
+
+    function showMessage(text, type) {
+        messageDiv.textContent = text;
+        messageDiv.className = type;
+        messageContainer.classList.add('show');
+        setTimeout(() => messageContainer.classList.remove('show'), 5000);
+    }
+
+    function handleFileSelect(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        fileLabel.style.display = 'none';
+        fileNameDisplay.textContent = `Selected: ${file.name}`;
+        
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                geoJsonData = JSON.parse(e.target.result);
+                if (geoJsonData.type !== 'FeatureCollection' || !Array.isArray(geoJsonData.features)) {
+                    throw new Error("Invalid GeoJSON: Must be a FeatureCollection.");
+                }
+                renderPreviewTable();
+                exportButton.disabled = false;
+                previewContainer.style.display = 'block';
+                showMessage('File loaded. You can edit before exporting.', 'success');
+            } catch (error) {
+                showMessage(`Error: ${error.message}`, 'error');
+                geoJsonData = null;
+                exportButton.disabled = true;
+                fileLabel.style.display = 'inline-block';
+                fileNameDisplay.textContent = 'No file selected.';
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    function renderPreviewTable() {
+        if (!geoJsonData || geoJsonData.features.length === 0) {
+            previewTable.innerHTML = '<thead><tr><th>No features to display.</th></tr></thead>';
+            return;
+        }
+
+        const headerSet = new Set();
+        geoJsonData.features.forEach(feature => {
+            if (feature.properties) {
+                Object.keys(feature.properties).forEach(key => headerSet.add(key));
+            }
+        });
+        originalHeaders = Array.from(headerSet).sort();
+
+        let theadHTML = '<thead><tr>';
+        originalHeaders.forEach(header => {
+            theadHTML += `<th contentEditable="true">${header}</th>`;
+        });
+        theadHTML += '</tr></thead>';
+
+        let tbodyHTML = '<tbody>';
+        geoJsonData.features.forEach(feature => {
+            tbodyHTML += '<tr>';
+            const props = feature.properties || {};
+            originalHeaders.forEach(header => {
+                const value = props[header] ?? '';
+                tbodyHTML += `<td contentEditable="true">${value}</td>`;
+            });
+            tbodyHTML += '</tr>';
+        });
+        tbodyHTML += '</tbody>';
+
+        previewTable.innerHTML = theadHTML + tbodyHTML;
+    }
+    
+    function handleExport() {
+        const outputType = outputTypeSelect.value;
+        if (outputType === 'csv') {
+            exportToCsv();
+        } else if (outputType === 'mysql') {
+            exportToDatabase();
+        } else if (outputType === 'postgresql_sql') {
+            exportToSqlFile('postgresql');
+        }
+    }
+
+    function getEditedDataFromDOM() {
+        const headers = Array.from(previewTable.querySelectorAll('thead th')).map(th => th.textContent.trim());
+        const rows = Array.from(previewTable.querySelectorAll('tbody tr')).map(tr => {
+            return Array.from(tr.querySelectorAll('td')).map(td => td.textContent);
+        });
+        return { headers, rows };
+    }
+
+    function getUpdatedGeoJson() {
+        const { headers: editedHeaders, rows: editedRows } = getEditedDataFromDOM();
+        const updatedGeoJson = JSON.parse(JSON.stringify(geoJsonData));
+        
+        updatedGeoJson.features.forEach((feature, index) => {
+            const newProperties = {};
+            const rowData = editedRows[index];
+            editedHeaders.forEach((header, colIndex) => {
+                newProperties[header] = rowData[colIndex];
+            });
+            feature.properties = newProperties;
+        });
+        return { updatedGeoJson, editedHeaders };
+    }
+    
+    function downloadFile(content, filename, contentType) {
+        const blob = new Blob([content], { type: contentType });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    function exportToCsv() {
+        const { headers, rows } = getEditedDataFromDOM();
+        
+        const escapeCsvCell = (cell) => {
+            const strCell = String(cell);
+            if (strCell.includes(',') || strCell.includes('"') || strCell.includes('\n')) {
+                return `"${strCell.replace(/"/g, '""')}"`;
+            }
+            return strCell;
+        };
+        const BOM = '\uFEFF';
+        let csvContent = headers.map(escapeCsvCell).join(',') + '\n';
+        csvContent += rows.map(row => row.map(escapeCsvCell).join(',')).join('\n');
+        
+        const filename = (tableNameInput.value.trim() || 'export').replace(/\s+/g, '_') + '.csv';
+        downloadFile(BOM + csvContent, filename, 'text/csv;charset=utf-8;');
+        showMessage('CSV file downloaded.', 'success');
+    }
+
+    async function exportToSqlFile(dbType) {
+        let tableName = tableNameInput.value.trim();
+        if (!tableName) {
+            showMessage('Error: Output name is required for the SQL file.', 'error');
+            return;
+        }
+        tableName = tableName.replace(/\s+/g, '_');
+
+        const { updatedGeoJson } = getUpdatedGeoJson();
+
+        const payload = {
+            tableName: tableName,
+            dbType: dbType,
+            data: updatedGeoJson
+        };
+
+        exportButton.disabled = true;
+        exportButton.textContent = 'Generating SQL...';
+        showMessage(`Generating ${dbType.charAt(0).toUpperCase() + dbType.slice(1)} SQL file...`, 'success');
+
+        try {
+            const response = await fetch(`${BACKEND_BASE}/generate-sql`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.message);
+            
+            const filename = `${tableName}_${dbType}.sql`;
+            downloadFile(result.sql, filename, 'application/sql');
+            showMessage(`${dbType.toUpperCase()} SQL file generated successfully.`, 'success');
+        } catch (error) {
+            showMessage(`Export failed: ${error.message}`, 'error');
+        } finally {
+            exportButton.disabled = false;
+            exportButton.textContent = 'Export Data';
+        }
+    }
+    
+    async function exportToDatabase() {
+        let tableName = tableNameInput.value.trim();
+        if (!tableName) {
+            showMessage('Error: MySQL table name is required.', 'error');
+            return;
+        }
+        tableName = tableName.replace(/\s+/g, '_');
+
+        const { updatedGeoJson, editedHeaders } = getUpdatedGeoJson();
+
+        if (editedHeaders.some(h => !h)) {
+            showMessage('Error: All column headers must have a name.', 'error');
+            return;
+        }
+
+        const payload = {
+            tableName: tableName,
+            headers: editedHeaders,
+            data: updatedGeoJson
+        };
+
+        exportButton.disabled = true;
+        exportButton.textContent = 'Exporting...';
+        showMessage('Exporting data to MySQL...', 'success');
+
+        try {
+            const response = await fetch(`${BACKEND_BASE}/upload-geojson`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.message);
+            
+            showMessage(result.message, 'success');
+        } catch (error) {
+            showMessage(`Export failed: ${error.message}`, 'error');
+        } finally {
+            exportButton.disabled = false;
+            exportButton.textContent = 'Export Data';
+        }
+    }
+</script>
+</body>
+</html>
